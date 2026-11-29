@@ -24,7 +24,19 @@ enum Optimizer {
     enum Format: String, Sendable, CaseIterable {
         case webp, avif, heic
         var fileExtension: String { rawValue }
+
+        /// WebP lo codifica libwebp (incluida en la app); AVIF y HEIC dependen de que ImageIO
+        /// sepa escribirlos en esta versión de macOS.
+        var isAvailable: Bool {
+            switch self {
+            case .webp: true
+            case .avif: Optimizer.writableTypes.contains(Optimizer.avifType)
+            case .heic: Optimizer.writableTypes.contains("public.heic")
+            }
+        }
     }
+
+    static let writableTypes = Set(CGImageDestinationCopyTypeIdentifiers() as? [String] ?? [])
     /// Calidad mínima aceptada al reducir un PNG a 256 colores (PSNR en dB, medido tras suavizar el tramado).
     static let minPNGQuality = 38.0
 
@@ -69,6 +81,9 @@ enum Optimizer {
         guard isPNG || type == UTType.jpeg.identifier || heicTypes.contains(type) || type == avifType
         else { throw Failure(String(localized: "Unsupported format")) }
 
+        if let format, !format.isAvailable {
+            throw Failure(String(localized: "This macOS version can't create this format"))
+        }
         switch format {
         case .webp: return try webp(image, tryLossless: isPNG)
         case .avif: return try required(reencode(image, as: avifType, quality: avifQuality, props: props))

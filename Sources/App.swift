@@ -22,7 +22,7 @@ extension Optimizer.Format {
         let d = UserDefaults.standard
         // Versiones anteriores guardaban solo una casilla "Convertir a WebP".
         let raw = d.string(forKey: formatKey) ?? (d.bool(forKey: "webp") ? "webp" : "")
-        return Self(rawValue: raw)
+        return Self(rawValue: raw).flatMap { $0.isAvailable ? $0 : nil }
     }
 }
 let maxSideOptions: [(label: LocalizedStringKey, value: Int)] = [
@@ -187,7 +187,9 @@ struct ContentView: View {
                 .multilineTextAlignment(.center)
             resizeControls.padding(.top, 4)
             Picker("Format", selection: $format) {
-                ForEach(formatOptions, id: \.value) { Text($0.label).tag($0.value) }
+                ForEach(formatOptions.filter { Optimizer.Format(rawValue: $0.value)?.isAvailable ?? true }, id: \.value) {
+                    Text($0.label).tag($0.value)
+                }
             }
             .fixedSize()
             .onChange(of: format) { UserDefaults.standard.set(format, forKey: formatKey) }

@@ -35,3 +35,4 @@
 "WebP supports at most 16383 px per side" = "WebP admite como máximo 16383 px de lado";
 "Couldn't prepare the image for WebP" = "No se pudo preparar la imagen para WebP";
 "Couldn't create the WebP file" = "No se pudo crear el WebP";
+"This macOS version can't create this format" = "Esta versión de macOS no puede crear este formato";
