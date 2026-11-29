@@ -5,6 +5,11 @@ import UniformTypeIdentifiers
 /// Las copias optimizadas se guardan en esta subcarpeta, junto a cada original (los originales no se tocan).
 let outputFolderName = "Optimizadas"
 let supportedExtensions: Set<String> = ["png", "jpg", "jpeg"]
+/// Clave de UserDefaults con el lado mayor máximo en píxeles (0 = tamaño original).
+let maxSideKey = "maxSide"
+let maxSideOptions: [(label: String, value: Int)] = [
+    ("1920 px (web)", 1920), ("2560 px", 2560), ("3840 px (4K)", 3840), ("Tamaño original", 0)
+]
 
 @main
 struct OptimizaImagenesApp: App {
@@ -53,13 +58,15 @@ final class Store: ObservableObject {
         let files = urls.flatMap(collect)
         guard !files.isEmpty else { NSSound.beep(); return }
         let new = files.map { Item(url: $0) }
+        let side = UserDefaults.standard.object(forKey: maxSideKey) as? Int ?? 2560
+        let maxSide = side > 0 ? side : nil
         items.insert(contentsOf: new, at: 0)
         Task {
             await withTaskGroup(of: (UUID, Item.Status).self) { group in
                 var pending = new[...]
                 func next() {
                     guard let item = pending.popFirst() else { return }
-                    group.addTask { (item.id, await Self.process(item.url)) }
+                    group.addTask { (item.id, await Self.process(item.url, maxSide: maxSide)) }
                 }
                 for _ in 0..<ProcessInfo.processInfo.activeProcessorCount { next() }
                 for await (id, status) in group {
@@ -87,10 +94,10 @@ final class Store: ObservableObject {
         return found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
-    nonisolated private static func process(_ url: URL) async -> Item.Status {
+    nonisolated private static func process(_ url: URL, maxSide: Int?) async -> Item.Status {
         do {
             let original = try Data(contentsOf: url)
-            let optimized = try Optimizer.optimize(original)
+            let optimized = try Optimizer.optimize(original, maxSide: maxSide)
             let folder = url.deletingLastPathComponent().appendingPathComponent(outputFolderName, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             // Si no se pudo reducir, se copia el original para que la carpeta quede completa.
@@ -106,6 +113,7 @@ final class Store: ObservableObject {
 struct ContentView: View {
     @ObservedObject var store: Store
     @State private var targeted = false
+    @AppStorage(maxSideKey) private var maxSide = 2560
 
     var body: some View {
         VStack(spacing: 0) {
@@ -133,9 +141,16 @@ struct ContentView: View {
             Text("PNG y JPG. Las copias optimizadas se guardan en una carpeta “\(outputFolderName)” junto a los originales.")
                 .font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button("Elegir…", action: choose)
-                .keyboardShortcut("o")
-                .padding(.top, 4)
+            HStack(spacing: 12) {
+                Picker("Tamaño máximo", selection: $maxSide) {
+                    ForEach(maxSideOptions, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .fixedSize()
+                .help("Si el lado mayor de una imagen supera este tamaño, se reduce. Es lo que más peso ahorra.")
+                Button("Elegir…", action: choose)
+                    .keyboardShortcut("o")
+            }
+            .padding(.top, 4)
         }
         .padding(24)
         .frame(maxWidth: .infinity, minHeight: 190)

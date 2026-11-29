@@ -10,6 +10,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 swiftc -O -parse-as-library -target arm64-apple-macos14.0 \
   Sources/*.swift -o "$APP/Contents/MacOS/OptimizaImagenes"
 cp Info.plist "$APP/Contents/Info.plist"
-[[ -f AppIcon.icns ]] && cp AppIcon.icns "$APP/Contents/Resources/"
+[[ -f Icon/AppIcon.icns ]] || swift Icon/make-icon.swift Icon/AppIcon.icns
+cp Icon/AppIcon.icns "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"
 echo "Listo: $APP"

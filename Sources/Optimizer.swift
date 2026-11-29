@@ -16,12 +16,25 @@ enum Optimizer {
     /// Calidad mínima aceptada al reducir un PNG a 256 colores (PSNR en dB, medido tras suavizar el tramado).
     static let minPNGQuality = 38.0
 
-    static func optimize(_ data: Data) throws -> Data? {
+    /// `maxSide`: si el lado mayor supera este valor, la imagen se reduce (nil = tamaño original).
+    static func optimize(_ data: Data, maxSide: Int? = nil) throws -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(src) as String?,
-              let image = CGImageSourceCreateImageAtIndex(src, 0, nil)
+              var image = CGImageSourceCreateImageAtIndex(src, 0, nil)
         else { throw Failure("No se pudo leer la imagen") }
-        let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] ?? [:]
+        var props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] ?? [:]
+
+        if let maxSide, max(image.width, image.height) > maxSide {
+            // La miniatura sale ya girada según la orientación EXIF, así que esa etiqueta deja de aplicar.
+            let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                         kCGImageSourceCreateThumbnailWithTransform: true,
+                                         kCGImageSourceShouldCacheImmediately: true,
+                                         kCGImageSourceThumbnailMaxPixelSize: maxSide]
+            guard let small = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+            else { throw Failure("No se pudo reducir la imagen") }
+            image = small
+            props[kCGImagePropertyOrientation] = nil
+        }
 
         var candidates: [Data] = []
         if type == UTType.jpeg.identifier {
