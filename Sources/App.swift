@@ -3,15 +3,17 @@ import AppKit
 import UniformTypeIdentifiers
 
 /// Las copias optimizadas se guardan en esta subcarpeta, junto a cada original (los originales no se tocan).
-let outputFolderName = "Optimizadas"
+/// El nombre depende del idioma ("Optimized" / "Optimizadas"); al recorrer carpetas se saltan ambos.
+let outputFolderName = String(localized: "Optimized")
+let outputFolderNames: Set<String> = [outputFolderName, "Optimized", "Optimizadas"]
 let supportedExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "avif"]
 /// Ajustes de redimensionado (UserDefaults).
 let resizeModeKey = "resizeMode"   // "maxSide" o "percent"
 let maxSideKey = "maxSide"         // lado mayor en px; 0 = tamaño original
 let percentKey = "percent"         // 10…100
 let formatKey = "format"           // "" = como el original; si no, Optimizer.Format.rawValue
-let formatOptions: [(label: String, value: String)] = [
-    ("Igual que el original", ""), ("WebP", "webp"), ("AVIF", "avif"), ("HEIC", "heic")
+let formatOptions: [(label: LocalizedStringKey, value: String)] = [
+    ("Same as original", ""), ("WebP", "webp"), ("AVIF", "avif"), ("HEIC", "heic")
 ]
 
 extension Optimizer.Format {
@@ -23,8 +25,8 @@ extension Optimizer.Format {
         return Self(rawValue: raw)
     }
 }
-let maxSideOptions: [(label: String, value: Int)] = [
-    ("1920 px (web)", 1920), ("2560 px", 2560), ("3840 px (4K)", 3840), ("Tamaño original", 0)
+let maxSideOptions: [(label: LocalizedStringKey, value: Int)] = [
+    ("1920 px (web)", 1920), ("2560 px", 2560), ("3840 px (4K)", 3840), ("Original size", 0)
 ]
 
 extension Optimizer.Resize {
@@ -126,7 +128,7 @@ final class Store: ObservableObject {
                                                           options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { return [] }
         var found: [URL] = []
         for case let file as URL in walker {
-            if file.lastPathComponent == outputFolderName { walker.skipDescendants(); continue }
+            if outputFolderNames.contains(file.lastPathComponent) { walker.skipDescendants(); continue }
             if supportedExtensions.contains(file.pathExtension.lowercased()) { found.append(file) }
         }
         return found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
@@ -178,19 +180,19 @@ struct ContentView: View {
             Image(systemName: "photo.stack")
                 .font(.system(size: 38, weight: .light))
                 .foregroundStyle(targeted ? Color.accentColor : .secondary)
-            Text("Arrastra aquí imágenes o carpetas")
+            Text("Drop images or folders here")
                 .font(.title3.weight(.medium))
-            Text("PNG, JPG, HEIC y AVIF. Las copias optimizadas se guardan en una carpeta “\(outputFolderName)” junto a los originales.")
+            Text("PNG, JPG, HEIC and AVIF. Optimized copies are saved in a “\(outputFolderName)” folder next to the originals.")
                 .font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             resizeControls.padding(.top, 4)
-            Picker("Formato", selection: $format) {
+            Picker("Format", selection: $format) {
                 ForEach(formatOptions, id: \.value) { Text($0.label).tag($0.value) }
             }
             .fixedSize()
             .onChange(of: format) { UserDefaults.standard.set(format, forKey: formatKey) }
-            .help("WebP y AVIF pesan bastante menos que JPG o PNG y los leen los navegadores actuales. HEIC es el formato de las fotos del iPhone.")
-            Button("Elegir…", action: choose)
+            .help("WebP and AVIF weigh much less than JPG or PNG and work in current browsers. HEIC is the iPhone photo format.")
+            Button("Choose…", action: choose)
                 .keyboardShortcut("o")
         }
         .padding(24)
@@ -204,32 +206,32 @@ struct ContentView: View {
 
     private var resizeControls: some View {
         VStack(spacing: 10) {
-            Picker("Redimensionar", selection: $resizeMode) {
-                Text("Tamaño máximo").tag("maxSide")
-                Text("Porcentaje").tag("percent")
+            Picker("Resize", selection: $resizeMode) {
+                Text("Max size").tag("maxSide")
+                Text("Percentage").tag("percent")
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
-            .help("Reducir las dimensiones es lo que más peso ahorra.")
+            .help("Reducing the dimensions is what saves the most weight.")
 
             if resizeMode == "percent" {
                 HStack(spacing: 10) {
                     Slider(value: Binding(get: { Double(percent) }, set: { percent = Int($0) }),
-                           in: 10...100, step: 5) { Text("Porcentaje") }
+                           in: 10...100, step: 5) { Text("Percentage") }
                         .labelsHidden()
                         .frame(width: 220)
-                    Text("\(percent) %")
+                    Text(verbatim: "\(percent) %")
                         .monospacedDigit()
                         .frame(width: 48, alignment: .trailing)
                 }
-                .help("Ancho y alto se multiplican por este porcentaje. Al 50 % la imagen pesa en torno a la cuarta parte.")
+                .help("Width and height are multiplied by this percentage. At 50 % the image weighs about a quarter.")
             } else {
-                Picker("Lado mayor", selection: $maxSide) {
+                Picker("Longest side", selection: $maxSide) {
                     ForEach(maxSideOptions, id: \.value) { Text($0.label).tag($0.value) }
                 }
                 .fixedSize()
-                .help("Si el lado mayor de una imagen supera este tamaño, se reduce.")
+                .help("If an image's longest side is larger than this, it is scaled down.")
             }
         }
     }
@@ -238,12 +240,12 @@ struct ContentView: View {
         HStack {
             if store.running > 0 {
                 ProgressView().controlSize(.small)
-                Text("Optimizando \(store.running)…")
+                Text("Optimizing \(store.running)…")
             } else {
-                Text("Ahorro total: \(bytes(store.savedBytes))")
+                Text("Total saved: \(bytes(store.savedBytes))")
             }
             Spacer()
-            Button("Limpiar lista") { store.items.removeAll() }
+            Button("Clear list") { store.items.removeAll() }
                 .disabled(store.running > 0)
         }
         .font(.callout)
@@ -255,7 +257,7 @@ struct ContentView: View {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.allowedContentTypes = [.png, .jpeg, .heic, .heif, UTType("public.avif")!, .folder]
-        panel.prompt = "Optimizar"
+        panel.prompt = String(localized: "Optimize")
         if panel.runModal() == .OK { store.add(panel.urls) }
     }
 }
@@ -274,7 +276,7 @@ struct ItemRow: View {
                     NSWorkspace.shared.activateFileViewerSelecting([item.outputURL])
                 } label: { Image(systemName: "magnifyingglass") }
                 .buttonStyle(.borderless)
-                .help("Mostrar en Finder")
+                .help("Show in Finder")
             }
         }
     }
@@ -290,12 +292,12 @@ struct ItemRow: View {
 
     @ViewBuilder private var detail: some View {
         switch item.status {
-        case .working: Text("")
+        case .working: EmptyView()
         case let .done(b, a):
             let change = Int(((Double(a) / Double(b) - 1) * 100).rounded())
-            Text("\(bytes(b)) → \(bytes(a))  \(change <= 0 ? "−\(-change)" : "+\(change)")%")
-        case let .unchanged(b): Text("\(bytes(b))  ya optimizada")
-        case let .failed(msg): Text(msg)
+            Text(verbatim: "\(bytes(b)) → \(bytes(a))  \(change <= 0 ? "−\(-change)" : "+\(change)")%")
+        case let .unchanged(b): Text("\(bytes(b))  already optimized")
+        case let .failed(msg): Text(verbatim: msg)
         }
     }
 }

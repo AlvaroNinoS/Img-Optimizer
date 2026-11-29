@@ -41,7 +41,7 @@ enum Optimizer {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(src) as String?,
               var image = CGImageSourceCreateImageAtIndex(src, 0, nil)
-        else { throw Failure("No se pudo leer la imagen") }
+        else { throw Failure(String(localized: "Couldn't read the image")) }
         var props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any] ?? [:]
 
         let longest = max(image.width, image.height)
@@ -60,14 +60,14 @@ enum Optimizer {
                                          kCGImageSourceShouldCacheImmediately: true,
                                          kCGImageSourceThumbnailMaxPixelSize: target]
             guard let small = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
-            else { throw Failure("No se pudo reducir la imagen") }
+            else { throw Failure(String(localized: "Couldn't resize the image")) }
             image = small
             props[kCGImagePropertyOrientation] = nil
         }
 
         let isPNG = type == UTType.png.identifier
         guard isPNG || type == UTType.jpeg.identifier || heicTypes.contains(type) || type == avifType
-        else { throw Failure("Formato no admitido") }
+        else { throw Failure(String(localized: "Unsupported format")) }
 
         switch format {
         case .webp: return try webp(image, tryLossless: isPNG)
@@ -91,7 +91,7 @@ enum Optimizer {
     // MARK: - Re-codificación con ImageIO (quita metadatos; conserva orientación, perfil de color y DPI)
 
     private static func required(_ data: Data?) throws -> Data {
-        guard let data else { throw Failure("No se pudo convertir la imagen") }
+        guard let data else { throw Failure(String(localized: "Couldn't convert the image")) }
         return data
     }
 
@@ -114,13 +114,13 @@ enum Optimizer {
     /// si no pesa más de un 25 % extra (gráficos, textos, logos se ven mejor así).
     private static func webp(_ image: CGImage, tryLossless: Bool) throws -> Data {
         let w = image.width, h = image.height
-        guard w <= 16383, h <= 16383 else { throw Failure("WebP admite como máximo 16383 px de lado") }
+        guard w <= 16383, h <= 16383 else { throw Failure(String(localized: "WebP supports at most 16383 px per side")) }
         // WebP no lleva perfil de color: se convierte a sRGB con alfa sin premultiplicar.
         guard let format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32,
                                                 colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
                                                 bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)),
               let buffer = try? vImage_Buffer(cgImage: image, format: format)
-        else { throw Failure("No se pudo preparar la imagen para WebP") }
+        else { throw Failure(String(localized: "Couldn't prepare the image for WebP")) }
         defer { buffer.free() }
         let rgba = buffer.data.assumingMemoryBound(to: UInt8.self)
         let stride = Int32(buffer.rowBytes)
@@ -134,7 +134,7 @@ enum Optimizer {
             guard size > 0, let out else { return nil }
             return Data(bytes: out, count: size)
         }
-        guard let lossy = encode(false) else { throw Failure("No se pudo crear el WebP") }
+        guard let lossy = encode(false) else { throw Failure(String(localized: "Couldn't create the WebP file")) }
         if tryLossless, let lossless = encode(true), Double(lossless.count) <= Double(lossy.count) * 1.25 {
             return lossless
         }

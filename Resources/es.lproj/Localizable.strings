@@ -1,0 +1,37 @@
+/* Ventana principal */
+"Drop images or folders here" = "Arrastra aquí imágenes o carpetas";
+"PNG, JPG, HEIC and AVIF. Optimized copies are saved in a “%@” folder next to the originals." = "PNG, JPG, HEIC y AVIF. Las copias optimizadas se guardan en una carpeta “%@” junto a los originales.";
+"Choose…" = "Elegir…";
+"Optimize" = "Optimizar";
+"Optimized" = "Optimizadas";
+
+/* Redimensionado */
+"Resize" = "Redimensionar";
+"Max size" = "Tamaño máximo";
+"Percentage" = "Porcentaje";
+"Longest side" = "Lado mayor";
+"Original size" = "Tamaño original";
+"Reducing the dimensions is what saves the most weight." = "Reducir las dimensiones es lo que más peso ahorra.";
+"Width and height are multiplied by this percentage. At 50 % the image weighs about a quarter." = "Ancho y alto se multiplican por este porcentaje. Al 50 % la imagen pesa en torno a la cuarta parte.";
+"If an image's longest side is larger than this, it is scaled down." = "Si el lado mayor de una imagen supera este tamaño, se reduce.";
+
+/* Formato */
+"Format" = "Formato";
+"Same as original" = "Igual que el original";
+"WebP and AVIF weigh much less than JPG or PNG and work in current browsers. HEIC is the iPhone photo format." = "WebP y AVIF pesan bastante menos que JPG o PNG y los leen los navegadores actuales. HEIC es el formato de las fotos del iPhone.";
+
+/* Lista y pie */
+"Optimizing %lld…" = "Optimizando %lld…";
+"Total saved: %@" = "Ahorro total: %@";
+"Clear list" = "Limpiar lista";
+"Show in Finder" = "Mostrar en Finder";
+"%@  already optimized" = "%@  ya optimizada";
+
+/* Errores */
+"Couldn't read the image" = "No se pudo leer la imagen";
+"Couldn't resize the image" = "No se pudo reducir la imagen";
+"Unsupported format" = "Formato no admitido";
+"Couldn't convert the image" = "No se pudo convertir la imagen";
+"WebP supports at most 16383 px per side" = "WebP admite como máximo 16383 px de lado";
+"Couldn't prepare the image for WebP" = "No se pudo preparar la imagen para WebP";
+"Couldn't create the WebP file" = "No se pudo crear el WebP";

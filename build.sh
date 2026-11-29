@@ -22,6 +22,7 @@ swiftc -O -parse-as-library -target arm64-apple-macos26.0 \
   Sources/*.swift "$WEBP/lib/libwebp.a" "$WEBP/lib/libsharpyuv.a" \
   -o "$APP/Contents/MacOS/ImgOptimizer"
 cp Info.plist "$APP/Contents/Info.plist"
+cp -R Resources/*.lproj "$APP/Contents/Resources/"
 [[ -f Icon/AppIcon.icns ]] || swift Icon/make-icon.swift Icon/AppIcon.icns
 cp Icon/AppIcon.icns "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"
