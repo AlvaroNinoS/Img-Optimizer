@@ -9,6 +9,7 @@ let supportedExtensions: Set<String> = ["png", "jpg", "jpeg"]
 let resizeModeKey = "resizeMode"   // "maxSide" o "percent"
 let maxSideKey = "maxSide"         // lado mayor en px; 0 = tamaño original
 let percentKey = "percent"         // 10…100
+let webpKey = "webp"               // true = convertir a WebP
 let maxSideOptions: [(label: String, value: Int)] = [
     ("1920 px (web)", 1920), ("2560 px", 2560), ("3840 px (4K)", 3840), ("Tamaño original", 0)
 ]
@@ -56,6 +57,11 @@ struct Item: Identifiable {
     }
     let id = UUID()
     let url: URL
+    /// Nombre del archivo de salida (cambia la extensión al convertir a WebP).
+    let outputName: String
+    var outputURL: URL {
+        url.deletingLastPathComponent().appendingPathComponent(outputFolderName).appendingPathComponent(outputName)
+    }
     var status: Status = .working
 }
 
@@ -72,15 +78,17 @@ final class Store: ObservableObject {
     func add(_ urls: [URL]) {
         let files = urls.flatMap(collect)
         guard !files.isEmpty else { NSSound.beep(); return }
-        let new = files.map { Item(url: $0) }
         let resize = Optimizer.Resize.current
+        let toWebP = UserDefaults.standard.bool(forKey: webpKey)
+        let new = files.map { Item(url: $0, outputName: toWebP ? $0.deletingPathExtension().lastPathComponent + ".webp"
+                                                                : $0.lastPathComponent) }
         items.insert(contentsOf: new, at: 0)
         Task {
             await withTaskGroup(of: (UUID, Item.Status).self) { group in
                 var pending = new[...]
                 func next() {
                     guard let item = pending.popFirst() else { return }
-                    group.addTask { (item.id, await Self.process(item.url, resize: resize)) }
+                    group.addTask { (item.id, await Self.process(item, resize: resize, toWebP: toWebP)) }
                 }
                 for _ in 0..<ProcessInfo.processInfo.activeProcessorCount { next() }
                 for await (id, status) in group {
@@ -108,14 +116,15 @@ final class Store: ObservableObject {
         return found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
-    nonisolated private static func process(_ url: URL, resize: Optimizer.Resize) async -> Item.Status {
+    nonisolated private static func process(_ item: Item, resize: Optimizer.Resize, toWebP: Bool) async -> Item.Status {
+        let url = item.url
         do {
             let original = try Data(contentsOf: url)
-            let optimized = try Optimizer.optimize(original, resize: resize)
+            let optimized = try Optimizer.optimize(original, resize: resize, toWebP: toWebP)
             let folder = url.deletingLastPathComponent().appendingPathComponent(outputFolderName, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             // Si no se pudo reducir, se copia el original para que la carpeta quede completa.
-            try (optimized ?? original).write(to: folder.appendingPathComponent(url.lastPathComponent), options: .atomic)
+            try (optimized ?? original).write(to: item.outputURL, options: .atomic)
             if let optimized { return .done(before: original.count, after: optimized.count) }
             return .unchanged(original.count)
         } catch {
@@ -130,6 +139,7 @@ struct ContentView: View {
     @AppStorage(resizeModeKey) private var resizeMode = "maxSide"
     @AppStorage(maxSideKey) private var maxSide = 2560
     @AppStorage(percentKey) private var percent = 50
+    @AppStorage(webpKey) private var toWebP = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -158,6 +168,8 @@ struct ContentView: View {
                 .font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             resizeControls.padding(.top, 4)
+            Toggle("Convertir a WebP", isOn: $toWebP)
+                .help("Guarda las copias en formato WebP, que suele pesar bastante menos que JPG o PNG y lo leen todos los navegadores actuales.")
             Button("Elegir…", action: choose)
                 .keyboardShortcut("o")
         }
@@ -239,9 +251,7 @@ struct ItemRow: View {
             detail.font(.callout.monospacedDigit()).foregroundStyle(.secondary)
             if case .done = item.status {
                 Button {
-                    let out = item.url.deletingLastPathComponent()
-                        .appendingPathComponent(outputFolderName).appendingPathComponent(item.url.lastPathComponent)
-                    NSWorkspace.shared.activateFileViewerSelecting([out])
+                    NSWorkspace.shared.activateFileViewerSelecting([item.outputURL])
                 } label: { Image(systemName: "magnifyingglass") }
                 .buttonStyle(.borderless)
                 .help("Mostrar en Finder")
@@ -262,7 +272,8 @@ struct ItemRow: View {
         switch item.status {
         case .working: Text("")
         case let .done(b, a):
-            Text("\(bytes(b)) → \(bytes(a))  −\(Int((1 - Double(a) / Double(b)) * 100))%")
+            let change = Int(((Double(a) / Double(b) - 1) * 100).rounded())
+            Text("\(bytes(b)) → \(bytes(a))  \(change <= 0 ? "−\(-change)" : "+\(change)")%")
         case let .unchanged(b): Text("\(bytes(b))  ya optimizada")
         case let .failed(msg): Text(msg)
         }

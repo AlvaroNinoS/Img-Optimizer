@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 import zlib
 
 /// Optimiza un PNG o JPEG y devuelve los datos más pequeños que consiga.
-/// Si nada mejora el original, devuelve nil.
+/// Si nada mejora el original, devuelve nil (salvo al convertir a WebP, que siempre devuelve el WebP).
 enum Optimizer {
     struct Failure: LocalizedError {
         let errorDescription: String?
@@ -13,6 +13,7 @@ enum Optimizer {
     }
 
     static let jpegQuality = 0.8
+    static let webpQuality: Float = 80
     /// Calidad mínima aceptada al reducir un PNG a 256 colores (PSNR en dB, medido tras suavizar el tramado).
     static let minPNGQuality = 38.0
 
@@ -25,7 +26,7 @@ enum Optimizer {
         case percent(Int)
     }
 
-    static func optimize(_ data: Data, resize: Resize = .none) throws -> Data? {
+    static func optimize(_ data: Data, resize: Resize = .none, toWebP: Bool = false) throws -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(src) as String?,
               var image = CGImageSourceCreateImageAtIndex(src, 0, nil)
@@ -39,7 +40,9 @@ enum Optimizer {
         case let .maxSide(side): target = min(side, longest)
         case let .percent(p): target = max(1, Int((Double(longest) * Double(min(max(p, 1), 100)) / 100).rounded()))
         }
-        if target < longest {
+        // WebP no guarda orientación EXIF: hay que girar los píxeles.
+        let rotated = (props[kCGImagePropertyOrientation] as? Int ?? 1) != 1
+        if target < longest || (toWebP && rotated) {
             // La miniatura sale ya girada según la orientación EXIF, así que esa etiqueta deja de aplicar.
             let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                          kCGImageSourceCreateThumbnailWithTransform: true,
@@ -51,14 +54,15 @@ enum Optimizer {
             props[kCGImagePropertyOrientation] = nil
         }
 
+        guard type == UTType.jpeg.identifier || type == UTType.png.identifier else { throw Failure("Formato no admitido") }
+        if toWebP { return try webp(image, tryLossless: type == UTType.png.identifier) }
+
         var candidates: [Data] = []
         if type == UTType.jpeg.identifier {
             if let d = reencode(image, as: .jpeg, props: props) { candidates.append(d) }
         } else if type == UTType.png.identifier {
             if let d = palettePNG(image, props: props) { candidates.append(d) }
             if let d = reencode(image, as: .png, props: props) { candidates.append(d) }
-        } else {
-            throw Failure("Formato no admitido")
         }
         guard let best = candidates.min(by: { $0.count < $1.count }), best.count < data.count else { return nil }
         return best
@@ -76,6 +80,39 @@ enum Optimizer {
         if type == .jpeg { opts[kCGImageDestinationLossyCompressionQuality] = jpegQuality }
         CGImageDestinationAddImage(dest, image, opts as CFDictionary)
         return CGImageDestinationFinalize(dest) ? out as Data : nil
+    }
+
+    // MARK: - WebP (libwebp)
+
+    /// Codifica en WebP con pérdida. Para PNG prueba también sin pérdida y se queda con esa versión
+    /// si no pesa más de un 25 % extra (gráficos, textos, logos se ven mejor así).
+    private static func webp(_ image: CGImage, tryLossless: Bool) throws -> Data {
+        let w = image.width, h = image.height
+        guard w <= 16383, h <= 16383 else { throw Failure("WebP admite como máximo 16383 px de lado") }
+        // WebP no lleva perfil de color: se convierte a sRGB con alfa sin premultiplicar.
+        guard let format = vImage_CGImageFormat(bitsPerComponent: 8, bitsPerPixel: 32,
+                                                colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue)),
+              let buffer = try? vImage_Buffer(cgImage: image, format: format)
+        else { throw Failure("No se pudo preparar la imagen para WebP") }
+        defer { buffer.free() }
+        let rgba = buffer.data.assumingMemoryBound(to: UInt8.self)
+        let stride = Int32(buffer.rowBytes)
+
+        func encode(_ lossless: Bool) -> Data? {
+            var out: UnsafeMutablePointer<UInt8>?
+            let size = lossless
+                ? WebPEncodeLosslessRGBA(rgba, Int32(w), Int32(h), stride, &out)
+                : WebPEncodeRGBA(rgba, Int32(w), Int32(h), stride, webpQuality, &out)
+            defer { WebPFree(out) }
+            guard size > 0, let out else { return nil }
+            return Data(bytes: out, count: size)
+        }
+        guard let lossy = encode(false) else { throw Failure("No se pudo crear el WebP") }
+        if tryLossless, let lossless = encode(true), Double(lossless.count) <= Double(lossy.count) * 1.25 {
+            return lossless
+        }
+        return lossy
     }
 
     // MARK: - PNG con paleta (sin pérdida si hay ≤256 colores; si no, cuantización con tramado)
