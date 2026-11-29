@@ -47,6 +47,14 @@ Requires the Xcode Command Line Tools (`xcode-select --install`). The first buil
 
 libwebp is linked statically, so the app has no external dependencies.
 
+## Contributing
+
+Issues and pull requests are welcome.
+
+## License
+
+Img–Optimizer is open source under the [MIT License](LICENSE). It includes [libwebp](https://chromium.googlesource.com/webm/libwebp) (BSD-3-Clause, © Google Inc.); its license is bundled inside the app in `Contents/Resources/Licenses`.
+
 ---
 
 ## Español
@@ -86,3 +94,11 @@ Necesitas las Command Line Tools de Xcode (`xcode-select --install`). La primera
 ```
 
 libwebp se enlaza de forma estática, así que la app no tiene dependencias externas.
+
+### Contribuir
+
+Los issues y pull requests son bienvenidos.
+
+### Licencia
+
+Img–Optimizer es código abierto con [licencia MIT](LICENSE). Incluye [libwebp](https://chromium.googlesource.com/webm/libwebp) (BSD-3-Clause, © Google Inc.); su licencia va dentro de la app en `Contents/Resources/Licenses`.

@@ -22,6 +22,10 @@ swiftc -O -parse-as-library -target "arm64-apple-macos$MIN_MACOS" \
   -o "$APP/Contents/MacOS/ImgOptimizer"
 cp Info.plist "$APP/Contents/Info.plist"
 cp -R Resources/*.lproj "$APP/Contents/Resources/"
+mkdir -p "$APP/Contents/Resources/Licenses"
+cp LICENSE "$APP/Contents/Resources/Licenses/Img-Optimizer-LICENSE.txt"
+cp "$WEBP/COPYING" "$APP/Contents/Resources/Licenses/libwebp-COPYING.txt"
+cp "$WEBP/PATENTS" "$APP/Contents/Resources/Licenses/libwebp-PATENTS.txt"
 [[ -f Icon/AppIcon.icns ]] || swift Icon/make-icon.swift Icon/AppIcon.icns
 cp Icon/AppIcon.icns "$APP/Contents/Resources/"
 codesign --force --sign - "$APP"

@@ -11,7 +11,7 @@ URL="https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libw
 MIN_MACOS="${MIN_MACOS:-14.0}"
 OUT="build/vendor/libwebp"
 
-if [[ -f "$OUT/lib/libwebp.a" && -f "$OUT/.version" && "$(cat "$OUT/.version")" == "$VERSION-$MIN_MACOS" ]]; then
+if [[ -f "$OUT/lib/libwebp.a" && -f "$OUT/COPYING" && -f "$OUT/.version" && "$(cat "$OUT/.version")" == "$VERSION-$MIN_MACOS" ]]; then
   exit 0
 fi
 
@@ -30,5 +30,7 @@ make -C "$SRC" -f makefile.unix -j"$(sysctl -n hw.ncpu)" \
 
 cp "$SRC/src/libwebp.a" "$SRC/sharpyuv/libsharpyuv.a" "$OUT/lib/"
 cp "$SRC/src/webp/encode.h" "$SRC/src/webp/types.h" "$OUT/include/webp/"
+# La licencia BSD de libwebp exige incluir su aviso al distribuir la app.
+cp "$SRC/COPYING" "$SRC/PATENTS" "$OUT/"
 echo "$VERSION-$MIN_MACOS" > "$OUT/.version"
 echo "libwebp $VERSION compilada para macOS $MIN_MACOS"
