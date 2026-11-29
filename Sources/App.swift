@@ -5,11 +5,26 @@ import UniformTypeIdentifiers
 /// Las copias optimizadas se guardan en esta subcarpeta, junto a cada original (los originales no se tocan).
 let outputFolderName = "Optimizadas"
 let supportedExtensions: Set<String> = ["png", "jpg", "jpeg"]
-/// Clave de UserDefaults con el lado mayor máximo en píxeles (0 = tamaño original).
-let maxSideKey = "maxSide"
+/// Ajustes de redimensionado (UserDefaults).
+let resizeModeKey = "resizeMode"   // "maxSide" o "percent"
+let maxSideKey = "maxSide"         // lado mayor en px; 0 = tamaño original
+let percentKey = "percent"         // 10…100
 let maxSideOptions: [(label: String, value: Int)] = [
     ("1920 px (web)", 1920), ("2560 px", 2560), ("3840 px (4K)", 3840), ("Tamaño original", 0)
 ]
+
+extension Optimizer.Resize {
+    /// Lo elegido en la ventana.
+    static var current: Self {
+        let d = UserDefaults.standard
+        if d.string(forKey: resizeModeKey) == "percent" {
+            let p = d.object(forKey: percentKey) as? Int ?? 50
+            return p < 100 ? .percent(p) : .none
+        }
+        let side = d.object(forKey: maxSideKey) as? Int ?? 2560
+        return side > 0 ? .maxSide(side) : .none
+    }
+}
 
 @main
 struct OptimizaImagenesApp: App {
@@ -18,7 +33,7 @@ struct OptimizaImagenesApp: App {
     var body: some Scene {
         Window("Optimiza Imágenes", id: "main") {
             ContentView(store: Store.shared)
-                .frame(minWidth: 480, minHeight: 420)
+                .frame(minWidth: 500, minHeight: 480)
         }
         .windowResizability(.contentMinSize)
     }
@@ -58,15 +73,14 @@ final class Store: ObservableObject {
         let files = urls.flatMap(collect)
         guard !files.isEmpty else { NSSound.beep(); return }
         let new = files.map { Item(url: $0) }
-        let side = UserDefaults.standard.object(forKey: maxSideKey) as? Int ?? 2560
-        let maxSide = side > 0 ? side : nil
+        let resize = Optimizer.Resize.current
         items.insert(contentsOf: new, at: 0)
         Task {
             await withTaskGroup(of: (UUID, Item.Status).self) { group in
                 var pending = new[...]
                 func next() {
                     guard let item = pending.popFirst() else { return }
-                    group.addTask { (item.id, await Self.process(item.url, maxSide: maxSide)) }
+                    group.addTask { (item.id, await Self.process(item.url, resize: resize)) }
                 }
                 for _ in 0..<ProcessInfo.processInfo.activeProcessorCount { next() }
                 for await (id, status) in group {
@@ -94,10 +108,10 @@ final class Store: ObservableObject {
         return found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
-    nonisolated private static func process(_ url: URL, maxSide: Int?) async -> Item.Status {
+    nonisolated private static func process(_ url: URL, resize: Optimizer.Resize) async -> Item.Status {
         do {
             let original = try Data(contentsOf: url)
-            let optimized = try Optimizer.optimize(original, maxSide: maxSide)
+            let optimized = try Optimizer.optimize(original, resize: resize)
             let folder = url.deletingLastPathComponent().appendingPathComponent(outputFolderName, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             // Si no se pudo reducir, se copia el original para que la carpeta quede completa.
@@ -113,7 +127,9 @@ final class Store: ObservableObject {
 struct ContentView: View {
     @ObservedObject var store: Store
     @State private var targeted = false
+    @AppStorage(resizeModeKey) private var resizeMode = "maxSide"
     @AppStorage(maxSideKey) private var maxSide = 2560
+    @AppStorage(percentKey) private var percent = 50
 
     var body: some View {
         VStack(spacing: 0) {
@@ -141,16 +157,9 @@ struct ContentView: View {
             Text("PNG y JPG. Las copias optimizadas se guardan en una carpeta “\(outputFolderName)” junto a los originales.")
                 .font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            HStack(spacing: 12) {
-                Picker("Tamaño máximo", selection: $maxSide) {
-                    ForEach(maxSideOptions, id: \.value) { Text($0.label).tag($0.value) }
-                }
-                .fixedSize()
-                .help("Si el lado mayor de una imagen supera este tamaño, se reduce. Es lo que más peso ahorra.")
-                Button("Elegir…", action: choose)
-                    .keyboardShortcut("o")
-            }
-            .padding(.top, 4)
+            resizeControls.padding(.top, 4)
+            Button("Elegir…", action: choose)
+                .keyboardShortcut("o")
         }
         .padding(24)
         .frame(maxWidth: .infinity, minHeight: 190)
@@ -159,6 +168,38 @@ struct ContentView: View {
             .foregroundStyle(targeted ? Color.accentColor : Color.secondary.opacity(0.4)))
         .background(RoundedRectangle(cornerRadius: 14)
             .fill(targeted ? Color.accentColor.opacity(0.08) : .clear))
+    }
+
+    private var resizeControls: some View {
+        VStack(spacing: 10) {
+            Picker("Redimensionar", selection: $resizeMode) {
+                Text("Tamaño máximo").tag("maxSide")
+                Text("Porcentaje").tag("percent")
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            .help("Reducir las dimensiones es lo que más peso ahorra.")
+
+            if resizeMode == "percent" {
+                HStack(spacing: 10) {
+                    Slider(value: Binding(get: { Double(percent) }, set: { percent = Int($0) }),
+                           in: 10...100, step: 5) { Text("Porcentaje") }
+                        .labelsHidden()
+                        .frame(width: 220)
+                    Text("\(percent) %")
+                        .monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+                .help("Ancho y alto se multiplican por este porcentaje. Al 50 % la imagen pesa en torno a la cuarta parte.")
+            } else {
+                Picker("Lado mayor", selection: $maxSide) {
+                    ForEach(maxSideOptions, id: \.value) { Text($0.label).tag($0.value) }
+                }
+                .fixedSize()
+                .help("Si el lado mayor de una imagen supera este tamaño, se reduce.")
+            }
+        }
     }
 
     private var footer: some View {
