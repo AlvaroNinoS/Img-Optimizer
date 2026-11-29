@@ -41,11 +41,11 @@ extension Optimizer.Resize {
 }
 
 @main
-struct OptimizaImagenesApp: App {
+struct ImgOptimizerApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        Window("Optimiza Imágenes", id: "main") {
+        Window("Img–Optimizer", id: "main") {
             ContentView(store: Store.shared)
                 .frame(minWidth: 500, minHeight: 480)
         }
@@ -53,20 +53,10 @@ struct OptimizaImagenesApp: App {
     }
 }
 
-/// Recibe archivos soltados sobre el ícono del Dock, abiertos con "Abrir con" o enviados desde el
-/// menú de clic derecho de Finder (servicio "Optimizar imágenes", declarado en Info.plist).
+/// Recibe archivos soltados sobre el ícono del Dock, abiertos con "Abrir con" o enviados desde la
+/// Acción rápida de Finder (Finder/*.workflow, que hace `open -b <id de la app> archivos…`).
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationWillFinishLaunching(_ notification: Notification) {
-        // El nombre debe coincidir con NSPortName en Info.plist.
-        NSRegisterServicesProvider(self, "OptimizaImagenes")
-    }
     func application(_ application: NSApplication, open urls: [URL]) {
-        Task { @MainActor in Store.shared.add(urls) }
-    }
-    @objc(optimizeImages:userData:error:)
-    func optimizeImages(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
-        let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        NSApp.activate()
         Task { @MainActor in Store.shared.add(urls) }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
