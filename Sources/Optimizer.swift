@@ -4,8 +4,8 @@ import Accelerate
 import UniformTypeIdentifiers
 import zlib
 
-/// Optimiza un PNG o JPEG y devuelve los datos más pequeños que consiga.
-/// Si nada mejora el original, devuelve nil (salvo al convertir a WebP, que siempre devuelve el WebP).
+/// Optimiza un PNG, JPEG, HEIC o AVIF y devuelve los datos más pequeños que consiga.
+/// Si nada mejora el original, devuelve nil (salvo al convertir de formato, que siempre devuelve la conversión).
 enum Optimizer {
     struct Failure: LocalizedError {
         let errorDescription: String?
@@ -14,6 +14,17 @@ enum Optimizer {
 
     static let jpegQuality = 0.8
     static let webpQuality: Float = 80
+    static let heicQuality = 0.6
+    static let avifQuality = 0.65
+
+    private static let heicTypes: Set<String> = ["public.heic", "public.heif"]
+    private static let avifType = "public.avif"
+
+    /// Formato al que convertir (nil = mantener el del original).
+    enum Format: String, Sendable, CaseIterable {
+        case webp, avif, heic
+        var fileExtension: String { rawValue }
+    }
     /// Calidad mínima aceptada al reducir un PNG a 256 colores (PSNR en dB, medido tras suavizar el tramado).
     static let minPNGQuality = 38.0
 
@@ -26,7 +37,7 @@ enum Optimizer {
         case percent(Int)
     }
 
-    static func optimize(_ data: Data, resize: Resize = .none, toWebP: Bool = false) throws -> Data? {
+    static func optimize(_ data: Data, resize: Resize = .none, to format: Format? = nil) throws -> Data? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(src) as String?,
               var image = CGImageSourceCreateImageAtIndex(src, 0, nil)
@@ -40,9 +51,9 @@ enum Optimizer {
         case let .maxSide(side): target = min(side, longest)
         case let .percent(p): target = max(1, Int((Double(longest) * Double(min(max(p, 1), 100)) / 100).rounded()))
         }
-        // WebP no guarda orientación EXIF: hay que girar los píxeles.
+        // Al convertir, se giran los píxeles en vez de confiar en la etiqueta de orientación EXIF.
         let rotated = (props[kCGImagePropertyOrientation] as? Int ?? 1) != 1
-        if target < longest || (toWebP && rotated) {
+        if target < longest || (format != nil && rotated) {
             // La miniatura sale ya girada según la orientación EXIF, así que esa etiqueta deja de aplicar.
             let opts: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
                                          kCGImageSourceCreateThumbnailWithTransform: true,
@@ -54,15 +65,24 @@ enum Optimizer {
             props[kCGImagePropertyOrientation] = nil
         }
 
-        guard type == UTType.jpeg.identifier || type == UTType.png.identifier else { throw Failure("Formato no admitido") }
-        if toWebP { return try webp(image, tryLossless: type == UTType.png.identifier) }
+        let isPNG = type == UTType.png.identifier
+        guard isPNG || type == UTType.jpeg.identifier || heicTypes.contains(type) || type == avifType
+        else { throw Failure("Formato no admitido") }
+
+        switch format {
+        case .webp: return try webp(image, tryLossless: isPNG)
+        case .avif: return try required(reencode(image, as: avifType, quality: avifQuality, props: props))
+        case .heic: return try required(reencode(image, as: "public.heic", quality: heicQuality, props: props))
+        case nil: break
+        }
 
         var candidates: [Data] = []
-        if type == UTType.jpeg.identifier {
-            if let d = reencode(image, as: .jpeg, props: props) { candidates.append(d) }
-        } else if type == UTType.png.identifier {
+        if isPNG {
             if let d = palettePNG(image, props: props) { candidates.append(d) }
-            if let d = reencode(image, as: .png, props: props) { candidates.append(d) }
+            if let d = reencode(image, as: type, quality: nil, props: props) { candidates.append(d) }
+        } else {
+            let quality = heicTypes.contains(type) ? heicQuality : type == avifType ? avifQuality : jpegQuality
+            if let d = reencode(image, as: type, quality: quality, props: props) { candidates.append(d) }
         }
         guard let best = candidates.min(by: { $0.count < $1.count }), best.count < data.count else { return nil }
         return best
@@ -70,14 +90,20 @@ enum Optimizer {
 
     // MARK: - Re-codificación con ImageIO (quita metadatos; conserva orientación, perfil de color y DPI)
 
-    private static func reencode(_ image: CGImage, as type: UTType, props: [CFString: Any]) -> Data? {
+    private static func required(_ data: Data?) throws -> Data {
+        guard let data else { throw Failure("No se pudo convertir la imagen") }
+        return data
+    }
+
+    /// `quality`: calidad con pérdida (0…1); nil para formatos sin pérdida como PNG.
+    private static func reencode(_ image: CGImage, as type: String, quality: Double?, props: [CFString: Any]) -> Data? {
         let out = NSMutableData()
-        guard let dest = CGImageDestinationCreateWithData(out, type.identifier as CFString, 1, nil) else { return nil }
+        guard let dest = CGImageDestinationCreateWithData(out, type as CFString, 1, nil) else { return nil }
         var opts: [CFString: Any] = [:]
         for key in [kCGImagePropertyOrientation, kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight] {
             if let v = props[key] { opts[key] = v }
         }
-        if type == .jpeg { opts[kCGImageDestinationLossyCompressionQuality] = jpegQuality }
+        if let quality { opts[kCGImageDestinationLossyCompressionQuality] = quality }
         CGImageDestinationAddImage(dest, image, opts as CFDictionary)
         return CGImageDestinationFinalize(dest) ? out as Data : nil
     }

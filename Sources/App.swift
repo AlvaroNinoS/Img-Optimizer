@@ -4,12 +4,25 @@ import UniformTypeIdentifiers
 
 /// Las copias optimizadas se guardan en esta subcarpeta, junto a cada original (los originales no se tocan).
 let outputFolderName = "Optimizadas"
-let supportedExtensions: Set<String> = ["png", "jpg", "jpeg"]
+let supportedExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "avif"]
 /// Ajustes de redimensionado (UserDefaults).
 let resizeModeKey = "resizeMode"   // "maxSide" o "percent"
 let maxSideKey = "maxSide"         // lado mayor en px; 0 = tamaño original
 let percentKey = "percent"         // 10…100
-let webpKey = "webp"               // true = convertir a WebP
+let formatKey = "format"           // "" = como el original; si no, Optimizer.Format.rawValue
+let formatOptions: [(label: String, value: String)] = [
+    ("Igual que el original", ""), ("WebP", "webp"), ("AVIF", "avif"), ("HEIC", "heic")
+]
+
+extension Optimizer.Format {
+    /// Lo elegido en la ventana (nil = mantener el formato).
+    static var current: Self? {
+        let d = UserDefaults.standard
+        // Versiones anteriores guardaban solo una casilla "Convertir a WebP".
+        let raw = d.string(forKey: formatKey) ?? (d.bool(forKey: "webp") ? "webp" : "")
+        return Self(rawValue: raw)
+    }
+}
 let maxSideOptions: [(label: String, value: Int)] = [
     ("1920 px (web)", 1920), ("2560 px", 2560), ("3840 px (4K)", 3840), ("Tamaño original", 0)
 ]
@@ -40,9 +53,20 @@ struct OptimizaImagenesApp: App {
     }
 }
 
-/// Recibe archivos soltados sobre el ícono del Dock o abiertos con "Abrir con".
+/// Recibe archivos soltados sobre el ícono del Dock, abiertos con "Abrir con" o enviados desde el
+/// menú de clic derecho de Finder (servicio "Optimizar imágenes", declarado en Info.plist).
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // El nombre debe coincidir con NSPortName en Info.plist.
+        NSRegisterServicesProvider(self, "OptimizaImagenes")
+    }
     func application(_ application: NSApplication, open urls: [URL]) {
+        Task { @MainActor in Store.shared.add(urls) }
+    }
+    @objc(optimizeImages:userData:error:)
+    func optimizeImages(_ pboard: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
+        let urls = pboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        NSApp.activate()
         Task { @MainActor in Store.shared.add(urls) }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -57,7 +81,7 @@ struct Item: Identifiable {
     }
     let id = UUID()
     let url: URL
-    /// Nombre del archivo de salida (cambia la extensión al convertir a WebP).
+    /// Nombre del archivo de salida (cambia la extensión al convertir de formato).
     let outputName: String
     var outputURL: URL {
         url.deletingLastPathComponent().appendingPathComponent(outputFolderName).appendingPathComponent(outputName)
@@ -79,16 +103,18 @@ final class Store: ObservableObject {
         let files = urls.flatMap(collect)
         guard !files.isEmpty else { NSSound.beep(); return }
         let resize = Optimizer.Resize.current
-        let toWebP = UserDefaults.standard.bool(forKey: webpKey)
-        let new = files.map { Item(url: $0, outputName: toWebP ? $0.deletingPathExtension().lastPathComponent + ".webp"
-                                                                : $0.lastPathComponent) }
+        let format = Optimizer.Format.current
+        let new = files.map { url in
+            Item(url: url, outputName: format.map { url.deletingPathExtension().lastPathComponent + "." + $0.fileExtension }
+                                       ?? url.lastPathComponent)
+        }
         items.insert(contentsOf: new, at: 0)
         Task {
             await withTaskGroup(of: (UUID, Item.Status).self) { group in
                 var pending = new[...]
                 func next() {
                     guard let item = pending.popFirst() else { return }
-                    group.addTask { (item.id, await Self.process(item, resize: resize, toWebP: toWebP)) }
+                    group.addTask { (item.id, await Self.process(item, resize: resize, format: format)) }
                 }
                 for _ in 0..<ProcessInfo.processInfo.activeProcessorCount { next() }
                 for await (id, status) in group {
@@ -116,11 +142,11 @@ final class Store: ObservableObject {
         return found.sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
     }
 
-    nonisolated private static func process(_ item: Item, resize: Optimizer.Resize, toWebP: Bool) async -> Item.Status {
+    nonisolated private static func process(_ item: Item, resize: Optimizer.Resize, format: Optimizer.Format?) async -> Item.Status {
         let url = item.url
         do {
             let original = try Data(contentsOf: url)
-            let optimized = try Optimizer.optimize(original, resize: resize, toWebP: toWebP)
+            let optimized = try Optimizer.optimize(original, resize: resize, to: format)
             let folder = url.deletingLastPathComponent().appendingPathComponent(outputFolderName, isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             // Si no se pudo reducir, se copia el original para que la carpeta quede completa.
@@ -139,7 +165,7 @@ struct ContentView: View {
     @AppStorage(resizeModeKey) private var resizeMode = "maxSide"
     @AppStorage(maxSideKey) private var maxSide = 2560
     @AppStorage(percentKey) private var percent = 50
-    @AppStorage(webpKey) private var toWebP = false
+    @State private var format = Optimizer.Format.current?.rawValue ?? ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -164,12 +190,16 @@ struct ContentView: View {
                 .foregroundStyle(targeted ? Color.accentColor : .secondary)
             Text("Arrastra aquí imágenes o carpetas")
                 .font(.title3.weight(.medium))
-            Text("PNG y JPG. Las copias optimizadas se guardan en una carpeta “\(outputFolderName)” junto a los originales.")
+            Text("PNG, JPG, HEIC y AVIF. Las copias optimizadas se guardan en una carpeta “\(outputFolderName)” junto a los originales.")
                 .font(.callout).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             resizeControls.padding(.top, 4)
-            Toggle("Convertir a WebP", isOn: $toWebP)
-                .help("Guarda las copias en formato WebP, que suele pesar bastante menos que JPG o PNG y lo leen todos los navegadores actuales.")
+            Picker("Formato", selection: $format) {
+                ForEach(formatOptions, id: \.value) { Text($0.label).tag($0.value) }
+            }
+            .fixedSize()
+            .onChange(of: format) { UserDefaults.standard.set(format, forKey: formatKey) }
+            .help("WebP y AVIF pesan bastante menos que JPG o PNG y los leen los navegadores actuales. HEIC es el formato de las fotos del iPhone.")
             Button("Elegir…", action: choose)
                 .keyboardShortcut("o")
         }
@@ -234,7 +264,7 @@ struct ContentView: View {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
-        panel.allowedContentTypes = [.png, .jpeg, .folder]
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .heif, UTType("public.avif")!, .folder]
         panel.prompt = "Optimizar"
         if panel.runModal() == .OK { store.add(panel.urls) }
     }
