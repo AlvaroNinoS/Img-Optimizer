@@ -34,8 +34,9 @@ if [[ "${1:-}" == "--install" ]]; then
   ditto "$APP" "/Applications/$NAME.app"
   /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "/Applications/$NAME.app"
 
-  # Acción rápida "Optimizar con Img–Optimizer" para el clic derecho de Finder.
-  WORKFLOW="Optimizar con $NAME.workflow"
+  # Acción rápida "Optimize with Img–Optimizer" (en español: "Optimizar con Img–Optimizer") para el clic derecho de Finder.
+  WORKFLOW="Optimize with $NAME.workflow"
+  rm -rf ~/Library/Services/"Optimizar con $NAME.workflow"  # nombre anterior
   mkdir -p ~/Library/Services
   rm -rf ~/Library/Services/"$WORKFLOW"
   ditto "Finder/$WORKFLOW" ~/Library/Services/"$WORKFLOW"
